@@ -2,17 +2,21 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
 
 	"pranjal0207/collaborative-doc-platform/collaboration-service/model"
+	"pranjal0207/collaborative-doc-platform/collaboration-service/ordering"
 	pb "pranjal0207/collaborative-doc-platform/collaboration-service/proto"
 	"pranjal0207/collaborative-doc-platform/collaboration-service/utils"
 
 	"github.com/gorilla/websocket"
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type Server struct {
@@ -21,14 +25,16 @@ type Server struct {
 }
 
 func (s *Server) JoinDocument(ctx context.Context, req *pb.JoinDocumentRequest) (*pb.JoinDocumentResponse, error) {
-	if _, err := s.DocumentStore.GetDocument(req.DocumentId); err != nil {
+	doc, err := s.DocumentStore.GetDocument(req.DocumentId)
+	if err != nil {
 		return nil, err
 	}
+	version, _ := doc.Seq.Snapshot()
 
 	sessionID := uuid.New().String()
 
 	log.Printf("User %s joined document %s", req.UserId, req.DocumentId)
-	return &pb.JoinDocumentResponse{SessionId: sessionID}, nil
+	return &pb.JoinDocumentResponse{SessionId: sessionID, Version: version}, nil
 }
 
 // ServeWS is registered once at startup; document and user come from the query string.
@@ -69,6 +75,14 @@ func (s *Server) SyncChanges(ctx context.Context, req *pb.SyncChangesRequest) (*
 	doc.Mutex.Lock()
 	defer doc.Mutex.Unlock()
 
+	version, err := doc.Seq.Apply(req.BaseVersion, req.Changes)
+	if err != nil {
+		var conflict *ordering.ConflictError
+		if errors.As(err, &conflict) {
+			return nil, status.Error(codes.Aborted, conflict.Error())
+		}
+		return nil, err
+	}
 	doc.Content = req.Changes
 	go s.DocumentStore.UpdateDocument(req.DocumentId, req.Changes)
 
@@ -80,7 +94,7 @@ func (s *Server) SyncChanges(ctx context.Context, req *pb.SyncChangesRequest) (*
 		}
 	}
 
-	return &pb.SyncChangesResponse{Success: true}, nil
+	return &pb.SyncChangesResponse{Success: true, Version: version}, nil
 }
 
 func (s *Server) LeaveDocument(ctx context.Context, req *pb.LeaveDocumentRequest) (*pb.LeaveDocumentResponse, error) {
