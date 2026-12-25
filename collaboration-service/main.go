@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"net"
+	"net/http"
 
 	"google.golang.org/grpc"
 
@@ -26,6 +27,9 @@ func main() {
 	}
 
 	pb.RegisterCollaborationServiceServer(s, server)
+
+	http.HandleFunc("/ws", server.ServeWS)
+	go func() { log.Fatal(http.ListenAndServe(":8081", nil)) }()
 
 	log.Printf("server listening at %v", lis.Addr())
 	if err := s.Serve(lis); err != nil {

@@ -21,32 +21,38 @@ type Server struct {
 }
 
 func (s *Server) JoinDocument(ctx context.Context, req *pb.JoinDocumentRequest) (*pb.JoinDocumentResponse, error) {
-	doc, err := s.DocumentStore.GetDocument(req.DocumentId)
-	if (err != nil) {
+	if _, err := s.DocumentStore.GetDocument(req.DocumentId); err != nil {
 		return nil, err
 	}
 
 	sessionID := uuid.New().String()
 
-	http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		conn, err := utils.Upgrade(w, r)
-		if err != nil {
-			http.Error(w, "Failed to upgrade to websocket", http.StatusInternalServerError)
-			return
-		}
-		user := &model.User{
-			UserID:     req.UserId,
-			Connection: conn,
-		}
-		doc.Mutex.Lock()
-		doc.Users[req.UserId] = user
-		doc.Mutex.Unlock()
-
-		go s.handleUserConnection(doc, user)
-	})
-
 	log.Printf("User %s joined document %s", req.UserId, req.DocumentId)
 	return &pb.JoinDocumentResponse{SessionId: sessionID}, nil
+}
+
+// ServeWS is registered once at startup; document and user come from the query string.
+func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
+	docID, userID := r.URL.Query().Get("document_id"), r.URL.Query().Get("user_id")
+	if docID == "" || userID == "" {
+		http.Error(w, "document_id and user_id are required", http.StatusBadRequest)
+		return
+	}
+	doc, err := s.DocumentStore.GetDocument(docID)
+	if err != nil {
+		http.Error(w, "document not found", http.StatusNotFound)
+		return
+	}
+	conn, err := utils.Upgrade(w, r)
+	if err != nil {
+		return // Upgrade already replied with an HTTP error
+	}
+	user := &model.User{UserID: userID, Connection: conn}
+	doc.Mutex.Lock()
+	doc.Users[userID] = user
+	doc.Mutex.Unlock()
+
+	go s.handleUserConnection(doc, user)
 }
 
 func (s *Server) SyncChanges(ctx context.Context, req *pb.SyncChangesRequest) (*pb.SyncChangesResponse, error) {
