@@ -10,10 +10,12 @@ import (
 	pb "pranjal0207/collaborative-doc-platform/collaboration-service/proto"
 
 	"github.com/gorilla/mux"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func JoinDocumentHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50052")
+	conn := utils.GetGRPCConnection("localhost:50053")
 	defer conn.Close()
 
 	client := pb.NewCollaborationServiceClient(conn)
@@ -39,7 +41,7 @@ func JoinDocumentHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func SyncChangesHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50052")
+	conn := utils.GetGRPCConnection("localhost:50053")
 	defer conn.Close()
 
 	client := pb.NewCollaborationServiceClient(conn)
@@ -56,6 +58,10 @@ func SyncChangesHandler(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := client.SyncChanges(context.Background(), req)
 
+	if status.Code(err) == codes.Aborted { // stale base_version
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -65,7 +71,7 @@ func SyncChangesHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func LeaveDocumentHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50052")
+	conn := utils.GetGRPCConnection("localhost:50053")
 	defer conn.Close()
 
 	client := pb.NewCollaborationServiceClient(conn)

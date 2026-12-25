@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"pranjal0207/collaborative-doc-platform/collaboration-service/ordering"
 	"pranjal0207/collaborative-doc-platform/collaboration-service/utils"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ type Document struct {
 	Content    string
 	Users      map[string]*User
 	Mutex      sync.Mutex
+	Seq        ordering.Doc `dynamodbav:"-"` // in-memory only: version resets to 0 on service restart
 }
 
 type User struct {

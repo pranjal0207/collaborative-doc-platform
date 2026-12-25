@@ -17,6 +17,7 @@ message JoinDocumentRequest {
 
 message JoinDocumentResponse {
   string session_id = 1;
+  uint64 version = 2; // document version the client starts from
 }
 
 message SyncChangesRequest {
@@ -24,10 +25,12 @@ message SyncChangesRequest {
   string document_id = 2;
   string user_id = 3;
   string changes = 4; // JSON or other format representing changes
+  uint64 base_version = 5; // version this edit was made against
 }
 
 message SyncChangesResponse {
   bool success = 1;
+  uint64 version = 2; // new document version
 }
 
 message LeaveDocumentRequest {
