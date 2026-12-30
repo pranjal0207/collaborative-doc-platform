@@ -1,0 +1,43 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local
+        ports: ["8000:8000"]
+    env:
+      AWS_ENDPOINT_URL: http://127.0.0.1:8000
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: collaboration-service/go.mod
+          cache-dependency-path: "*/go.sum"
+      - name: Vet, test, vulnerability scan
+        run: |
+          for module in api-gateway user-service document-service collaboration-service; do
+            echo "== $module"
+            (cd $module && go vet ./... && go test -race -count=1 ./... && go run golang.org/x/vuln/cmd/govulncheck@latest ./...)
+          done
+      - name: End to end, all services, race detector on
+        working-directory: collaboration-service
+        run: E2E=1 E2E_RACE=1 go test -race -count=1 -v -run EndToEnd .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Web app, unit tests, build and two browsers against the services
+        working-directory: web
+        run: |
+          npm ci
+          npm audit --omit=dev
+          npm test
+          npm run build
+          npm run test:browser

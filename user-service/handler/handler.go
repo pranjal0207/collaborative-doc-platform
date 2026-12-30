@@ -2,31 +2,33 @@ package handler
 
 import (
 	"context"
-	// "fmt"
+	"errors"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
+	"pranjal0207/collaborative-doc-platform/user-service/auth"
 	"pranjal0207/collaborative-doc-platform/user-service/model"
 	pb "pranjal0207/collaborative-doc-platform/user-service/proto"
 
-	"github.com/golang-jwt/jwt"
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type Server struct {
 	pb.UnimplementedUserServiceServer
 	UserModel *model.UserModel
+	JWTKey    []byte
 }
 
-type UserClaims struct {
-	UserID string
-	jwt.StandardClaims
-}
-
-var jwtKey = []byte("my_secret_key_for_the_sake_of_simplicity_its_just_a_long_string")
+// One message for an unknown email and a wrong password, so login does not reveal who has an account.
+var errBadLogin = status.Error(codes.Unauthenticated, "wrong email or password")
 
 func (s *Server) RegisterUser(ctx context.Context, req *pb.RegisterUserRequest) (*pb.RegisterUserResponse, error) {
+	if req.Email == "" || req.Password == "" {
+		return nil, status.Error(codes.InvalidArgument, "email and password are required")
+	}
 	userId := uuid.New().String()
 
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
@@ -44,6 +46,9 @@ func (s *Server) RegisterUser(ctx context.Context, req *pb.RegisterUserRequest) 
 
 	err = s.UserModel.CreateUser(ctx, &user)
 
+	if errors.Is(err, model.ErrEmailTaken) {
+		return nil, status.Error(codes.AlreadyExists, err.Error())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -54,27 +59,18 @@ func (s *Server) RegisterUser(ctx context.Context, req *pb.RegisterUserRequest) 
 func (s *Server) LoginUser(ctx context.Context, req *pb.LoginUserRequest) (*pb.LoginUserResponse, error) {
 	user, err := s.UserModel.GetUserByEmail(ctx, req.Email)
 
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, errBadLogin
+	}
 	if err != nil {
 		return nil, err
 	}
 
-	err = bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password))
-
-	if err != nil {
-		return nil, err
+	if bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)) != nil {
+		return nil, errBadLogin
 	}
 
-	expirationTime := time.Now().Add(24 * time.Hour)
-
-	claims := &UserClaims{
-		UserID: user.UserID,
-		StandardClaims: jwt.StandardClaims{
-			ExpiresAt: expirationTime.Unix(),
-		},
-	}
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	tokenString, err := token.SignedString(jwtKey)
+	tokenString, err := auth.Sign(s.JWTKey, user.UserID, user.Email, 24*time.Hour)
 
 	if err != nil {
 		return nil, err
@@ -84,8 +80,14 @@ func (s *Server) LoginUser(ctx context.Context, req *pb.LoginUserRequest) (*pb.L
 }
 
 func (s *Server) GetUserProfile(ctx context.Context, req *pb.GetUserProfileRequest) (*pb.GetUserProfileResponse, error) {
-	user, err := s.UserModel.GetUserById(ctx, req.UserId)
+	if req.Email == "" {
+		return nil, status.Error(codes.InvalidArgument, "email is required")
+	}
+	user, err := s.UserModel.GetUserByEmail(ctx, req.Email)
 
+	if errors.Is(err, model.ErrNotFound) {
+		return nil, status.Error(codes.NotFound, err.Error())
+	}
 	if err != nil {
 		return nil, err
 	}

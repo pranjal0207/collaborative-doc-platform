@@ -30,7 +30,8 @@ message LoginUserResponse {
 }
 
 message GetUserProfileRequest {
-  string user_id = 1;
+  reserved 1;
+  string email = 2;
 }
 
 message GetUserProfileResponse {

@@ -7,9 +7,9 @@ option go_package = "pranjal0207/collaborative-doc-platform/document-service/pro
 service DocumentService {
   rpc CreateDocument(CreateDocumentRequest) returns (CreateDocumentResponse);
   rpc GetDocument(GetDocumentRequest) returns (GetDocumentResponse);
-  rpc UpdateDocument(UpdateDocumentRequest) returns (UpdateDocumentResponse);
   rpc DeleteDocument(DeleteDocumentRequest) returns (DeleteDocumentResponse);
   rpc ListDocumentVersions(ListDocumentVersionsRequest) returns (ListDocumentVersionsResponse);
+  rpc ShareDocument(ShareDocumentRequest) returns (ShareDocumentResponse);
 }
 
 message CreateDocumentRequest {
@@ -24,6 +24,7 @@ message CreateDocumentResponse {
 
 message GetDocumentRequest {
   string document_id = 1;
+  string requester_id = 2;
 }
 
 message GetDocumentResponse {
@@ -32,19 +33,13 @@ message GetDocumentResponse {
   string content = 3;
   string author = 4;
   repeated string versions = 5;
-}
-
-message UpdateDocumentRequest {
-  string document_id = 1;
-  string content = 2;
-}
-
-message UpdateDocumentResponse {
-  string document_id = 1;
+  uint64 version = 6;
+  repeated string collaborators = 7;
 }
 
 message DeleteDocumentRequest {
   string document_id = 1;
+  string requester_id = 2;
 }
 
 message DeleteDocumentResponse {
@@ -53,8 +48,20 @@ message DeleteDocumentResponse {
 
 message ListDocumentVersionsRequest {
   string document_id = 1;
+  string requester_id = 2;
 }
 
 message ListDocumentVersionsResponse {
   repeated string versions = 1;
+}
+
+message ShareDocumentRequest {
+  string document_id = 1;
+  string requester_id = 2; // must be the author
+  string user_id = 3;
+  bool remove = 4;
+}
+
+message ShareDocumentResponse {
+  repeated string collaborators = 1;
 }

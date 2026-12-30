@@ -1,139 +1,94 @@
 package handler
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
-	"pranjal0207/collaborative-doc-platform/api-gateway/utils"
+	"strconv"
 
+	collabpb "pranjal0207/collaborative-doc-platform/collaboration-service/proto"
 	pb "pranjal0207/collaborative-doc-platform/document-service/proto"
+	userpb "pranjal0207/collaborative-doc-platform/user-service/proto"
 
 	"github.com/gorilla/mux"
 )
 
 func CreateDocumentHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50052")
-	defer conn.Close()
-
-	client := pb.NewDocumentServiceClient(conn)
-
 	var req pb.CreateDocumentRequest
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
-
-	resp, err := client.CreateDocument(context.Background(), &req)
-
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	json.NewEncoder(w).Encode(resp)
+	req.Author = caller(r)
+	resp, err := documents.CreateDocument(r.Context(), &req)
+	reply(w, resp, err)
 }
 
 func GetDocumentHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50052")
-	defer conn.Close()
-
-	client := pb.NewDocumentServiceClient(conn)
-
-	vars := mux.Vars(r)
-	req := &pb.GetDocumentRequest{
-		DocumentId: vars["document_id"],
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	resp, err := client.GetDocument(context.Background(), req)
-
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	json.NewEncoder(w).Encode(resp)
+	resp, err := documents.GetDocument(r.Context(), &pb.GetDocumentRequest{DocumentId: mux.Vars(r)["document_id"], RequesterId: caller(r)})
+	reply(w, resp, err)
 }
 
 func DeleteDocumentHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50052")
-	defer conn.Close()
-
-	client := pb.NewDocumentServiceClient(conn)
-
-	vars := mux.Vars(r)
-	req := &pb.DeleteDocumentRequest{
-		DocumentId: vars["document_id"],
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	resp, err := client.DeleteDocument(context.Background(), req)
-
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	json.NewEncoder(w).Encode(resp)
+	resp, err := documents.DeleteDocument(r.Context(), &pb.DeleteDocumentRequest{DocumentId: mux.Vars(r)["document_id"], RequesterId: caller(r)})
+	reply(w, resp, err)
 }
 
+// UpdateDocumentHandler replaces the whole text. It goes through collaboration-service, the only
+// writer of content, so base_version is checked the same way as for any other edit.
 func UpdateDocumentHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50052")
-	defer conn.Close()
-
-	client := pb.NewDocumentServiceClient(conn)
-
-	vars := mux.Vars(r)
-	req := &pb.UpdateDocumentRequest{
-		DocumentId: vars["document_id"],
+	var body struct {
+		Content     *string `json:"content"`
+		BaseVersion *uint64 `json:"base_version"`
+		OpID        string  `json:"op_id"`
 	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &body) {
 		return
 	}
-
-	resp, err := client.UpdateDocument(context.Background(), req)
-
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if body.Content == nil || body.BaseVersion == nil {
+		http.Error(w, "content and base_version are required", http.StatusBadRequest)
 		return
 	}
-
-	json.NewEncoder(w).Encode(resp)
+	resp, err := collab.ReplaceDocument(r.Context(), &collabpb.ReplaceDocumentRequest{
+		DocumentId: mux.Vars(r)["document_id"], UserId: caller(r), Content: *body.Content, BaseVersion: *body.BaseVersion, OpId: body.OpID,
+	})
+	reply(w, resp, err)
 }
 
 func ListDocumentVersionHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50052")
-	defer conn.Close()
+	resp, err := documents.ListDocumentVersions(r.Context(), &pb.ListDocumentVersionsRequest{DocumentId: mux.Vars(r)["document_id"], RequesterId: caller(r)})
+	reply(w, resp, err)
+}
 
-	client := pb.NewDocumentServiceClient(conn)
-
-	vars := mux.Vars(r)
-	req := &pb.ListDocumentVersionsRequest{
-		DocumentId: vars["document_id"],
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	resp, err := client.ListDocumentVersions(context.Background(), req)
-
+// GetDocumentVersionHandler returns the text as it was; PUT that text back to restore it.
+func GetDocumentVersionHandler(w http.ResponseWriter, r *http.Request) {
+	version, err := strconv.ParseUint(mux.Vars(r)["version"], 10, 64)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "version must be a number", http.StatusBadRequest)
 		return
 	}
+	resp, err := collab.GetVersion(r.Context(), &collabpb.GetVersionRequest{DocumentId: mux.Vars(r)["document_id"], UserId: caller(r), Version: version})
+	reply(w, resp, err)
+}
 
-	json.NewEncoder(w).Encode(resp)
+func ShareDocumentHandler(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		UserID string `json:"user_id"`
+		Email  string `json:"email"` // instead of the user id
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.Email != "" {
+		found, err := users.GetUserProfile(r.Context(), &userpb.GetUserProfileRequest{Email: body.Email})
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		body.UserID = found.UserId
+	}
+	resp, err := documents.ShareDocument(r.Context(), &pb.ShareDocumentRequest{DocumentId: mux.Vars(r)["document_id"], RequesterId: caller(r), UserId: body.UserID})
+	reply(w, resp, err)
+}
+
+func UnshareDocumentHandler(w http.ResponseWriter, r *http.Request) {
+	resp, err := documents.ShareDocument(r.Context(), &pb.ShareDocumentRequest{DocumentId: mux.Vars(r)["document_id"], RequesterId: caller(r), UserId: mux.Vars(r)["user_id"], Remove: true})
+	reply(w, resp, err)
 }
