@@ -1,6 +1,7 @@
-// Package lease is a seeded, deterministic SIMULATION of the proposed design "document ownership as a
-// lease with a fencing token". It is a MODEL: the store is in memory (the proposal would use DynamoDB
-// conditional writes), time is virtual, and nothing here is wired into the collaboration service.
+// Package lease is a seeded, deterministic SIMULATION of document ownership as a lease with a
+// fencing token. It is a MODEL of the rule that package store implements against DynamoDB, used to
+// explore far more interleavings of pauses, crashes, lost messages and skewed clocks than tests on
+// real processes can. Time is virtual and the store is in memory.
 package lease
 
 import (
@@ -9,11 +10,13 @@ import (
 	"strings"
 )
 
-const (
-	leaseTerm = 10 // virtual ticks a lease lasts
-	numNodes  = 3
-	maxSteps  = 80
-)
+const maxSteps = 80
+
+// params are the knobs the sweep test varies. term is how long a lease lasts in virtual ticks;
+// a node pauses with probability 1/pauseIn and crashes or loses a message with 1/faultIn.
+type params struct{ nodes, term, pauseIn, faultIn, maxSkew int }
+
+var defaults = params{nodes: 3, term: 10, pauseIn: 12, faultIn: 25, maxSkew: 5}
 
 type entry struct {
 	Seq, Token uint64
@@ -29,25 +32,25 @@ type store struct {
 	log              []entry
 }
 
-// acquire hands out the lease only when the old one has expired (or renews it for the latest holder); each grant gets a strictly higher token
-// and raises the floor, which is what later fences off the previous owner.
-func (s *store) acquire(node, now int) (uint64, bool) {
-	if s.nextToken > 0 && s.holder == node { // renewal by the latest holder keeps its token
-		s.expiry = now + leaseTerm
-		return s.nextToken, true
-	}
-	if s.nextToken > 0 && now < s.expiry {
+// acquire follows store.Acquire: a live lease is renewed by its holder and refused to others, an
+// expired one is granted with a strictly higher token, which fences off every earlier owner.
+// now is the asking node's own clock, which may be wrong.
+func (s *store) acquire(node, now, term int) (uint64, bool) {
+	live := s.nextToken > 0 && now < s.expiry
+	if live && s.holder != node {
 		return 0, false
 	}
-	s.nextToken++
-	s.floor = s.nextToken
-	s.holder, s.expiry = node, now+leaseTerm
+	if !live {
+		s.nextToken++
+		s.floor = s.nextToken
+	}
+	s.holder, s.expiry = node, now+term
 	return s.nextToken, true
 }
 
-// append is accepted only if seq == head+1, and (when fencing is on) token >= floor.
+// append is accepted only if seq == head+1, and (when fencing is on) the token is the current one.
 func (s *store) append(e entry, fencing bool) string {
-	if fencing && e.Token < s.floor {
+	if fencing && e.Token != s.floor {
 		return "rejected: token below floor"
 	}
 	if e.Seq != s.head+1 {
@@ -60,7 +63,8 @@ func (s *store) append(e entry, fencing bool) string {
 
 type node struct {
 	token      uint64
-	believeEnd int // when this node thinks its lease ends
+	skew       int // how far this node's clock is off
+	believeEnd int // when this node thinks its lease ends, on its own clock
 	pausedTill int
 	justWoke   bool // first step after a pause trusts the stale belief: it cannot know time passed
 }
@@ -77,11 +81,16 @@ type Result struct {
 }
 
 // Run simulates one seed. The same (seed, fencing) always yields a byte-identical Result.
-func Run(seed int64, fencing bool) Result {
+func Run(seed int64, fencing bool) Result { return run(seed, fencing, defaults) }
+
+func run(seed int64, fencing bool, p params) Result {
 	rng := rand.New(rand.NewSource(seed))
 	var b strings.Builder
 	s := &store{}
-	nodes := make([]node, numNodes)
+	nodes := make([]node, p.nodes)
+	for i := range nodes {
+		nodes[i].skew = rng.Intn(2*p.maxSkew+1) - p.maxSkew
+	}
 	var inflight []msg
 	now := 0
 	logf := func(f string, a ...any) { fmt.Fprintf(&b, "t=%03d "+f+"\n", append([]any{now}, a...)...) }
@@ -112,30 +121,40 @@ func Run(seed int64, fencing bool) Result {
 			return fail(v)
 		}
 
-		i := rng.Intn(numNodes)
+		i := rng.Intn(p.nodes)
 		n := &nodes[i]
 		if now < n.pausedTill {
 			continue
 		}
-		if rng.Intn(12) == 0 { // inject a pause: stall past the lease, then wake with a stale belief
-			n.pausedTill = now + leaseTerm + 1 + rng.Intn(2*leaseTerm)
+		if rng.Intn(p.faultIn) == 0 { // crash: the node forgets everything; what it sent is still in flight
+			*n = node{skew: n.skew, pausedTill: now + 1 + rng.Intn(2*p.term)}
+			logf("n%d crashes, back at t=%d", i, n.pausedTill)
+			continue
+		}
+		local := now + n.skew
+		if rng.Intn(p.pauseIn) == 0 { // inject a pause: stall past the lease, then wake with a stale belief
+			n.pausedTill = now + p.term + 1 + rng.Intn(2*p.term)
 			n.justWoke = true
 			logf("n%d pauses until t=%d (believes lease ends t=%d)", i, n.pausedTill, n.believeEnd)
 			continue
 		}
-		valid := n.token != 0 && (n.justWoke || now < n.believeEnd)
+		valid := n.token != 0 && (n.justWoke || local < n.believeEnd)
 		if n.justWoke && n.token != 0 {
 			logf("n%d wakes still believing it owns the doc (token %d)", i, n.token)
 		}
 		n.justWoke = false
 		if !valid {
-			if tok, ok := s.acquire(i, now); ok {
-				n.token, n.believeEnd = tok, now+leaseTerm
-				logf("n%d acquires lease token=%d until t=%d, floor=%d", i, tok, n.believeEnd, s.floor)
+			if tok, ok := s.acquire(i, local, p.term); ok {
+				n.token, n.believeEnd = tok, local+p.term
+				logf("n%d acquires lease token=%d until its t=%d (skew %d), floor=%d", i, tok, n.believeEnd, n.skew, s.floor)
 			}
 			continue
 		}
 		e := entry{Seq: s.head + 1, Token: n.token, Node: i}
+		if rng.Intn(p.faultIn) == 0 {
+			logf("n%d sends append(seq=%d tok=%d), lost", i, e.Seq, e.Token)
+			continue
+		}
 		d := rng.Intn(5) // message delay
 		inflight = append(inflight, msg{now + d, e})
 		logf("n%d sends append(seq=%d tok=%d) delay=%d", i, e.Seq, e.Token, d)

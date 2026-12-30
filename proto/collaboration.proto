@@ -2,12 +2,14 @@ syntax = "proto3";
 
 package collaboration;
 
-option go_package = "pranjal0207/collaborative-doc-platform/real-time-collab-service/proto;document";
+option go_package = "pranjal0207/collaborative-doc-platform/collaboration-service/proto;document";
 
 service CollaborationService {
   rpc JoinDocument(JoinDocumentRequest) returns (JoinDocumentResponse);
   rpc SyncChanges(SyncChangesRequest) returns (SyncChangesResponse);
   rpc LeaveDocument(LeaveDocumentRequest) returns (LeaveDocumentResponse);
+  rpc ReplaceDocument(ReplaceDocumentRequest) returns (SyncChangesResponse);
+  rpc GetVersion(GetVersionRequest) returns (GetVersionResponse);
 }
 
 message JoinDocumentRequest {
@@ -18,14 +20,17 @@ message JoinDocumentRequest {
 message JoinDocumentResponse {
   string session_id = 1;
   uint64 version = 2; // document version the client starts from
+  string content = 3; // content at that version
 }
 
 message SyncChangesRequest {
   string session_id = 1;
   string document_id = 2;
   string user_id = 3;
-  string changes = 4; // JSON or other format representing changes
+  string changes = 4; // whole-document replace; rejected unless base_version is current
   uint64 base_version = 5; // version this edit was made against
+  Op op = 6; // a single edit, merged with anything committed since base_version
+  string op_id = 7; // client-chosen unique id; a resend with the same id is applied once
 }
 
 message SyncChangesResponse {
@@ -41,4 +46,31 @@ message LeaveDocumentRequest {
 
 message LeaveDocumentResponse {
   bool success = 1;
+}
+
+// Op is one insert or one delete. Positions and lengths count Unicode code points.
+message Op {
+  uint32 pos = 1;
+  string insert = 2;
+  uint32 delete = 3;
+}
+
+message ReplaceDocumentRequest {
+  string document_id = 1;
+  string user_id = 2;
+  string content = 3;
+  uint64 base_version = 4;
+  string op_id = 5;
+}
+
+message GetVersionRequest {
+  string document_id = 1;
+  string user_id = 2;
+  uint64 version = 3;
+}
+
+message GetVersionResponse {
+  string content = 1;
+  uint64 version = 2;
+  string timestamp = 3; // when this version was committed
 }

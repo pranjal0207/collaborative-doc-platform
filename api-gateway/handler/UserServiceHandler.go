@@ -1,79 +1,49 @@
 package handler
 
 import (
-	"context"
-	"encoding/json"
+	"net"
 	"net/http"
-	"pranjal0207/collaborative-doc-platform/api-gateway/utils"
+	"strings"
 
 	pb "pranjal0207/collaborative-doc-platform/user-service/proto"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
+var logins = &throttle{limit: 10}
+
 func RegisterUserHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50051")
-	defer conn.Close()
-
-	client := pb.NewUserServiceClient(conn)
-
 	var req pb.RegisterUserRequest
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
-
-	resp, err := client.RegisterUser(context.Background(), &req)
-
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	json.NewEncoder(w).Encode(resp)
+	resp, err := users.RegisterUser(r.Context(), &req)
+	reply(w, resp, err)
 }
 
 func LoginUserHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50051")
-	defer conn.Close()
-
-	client := pb.NewUserServiceClient(conn)
-
 	var req pb.LoginUserRequest
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	if !decode(w, r, &req) {
 		return
 	}
-
-	resp, err := client.LoginUser(context.Background(), &req)
-
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	// By address and account: a stranger elsewhere cannot lock someone out. Behind a proxy that
+	// hides addresses, such as the editor's, it is per account.
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	key := host + " " + strings.ToLower(req.Email)
+	if !logins.take(key) {
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "too many wrong passwords, try again in a minute", http.StatusTooManyRequests)
 		return
 	}
-
-	json.NewEncoder(w).Encode(resp)
+	resp, err := users.LoginUser(r.Context(), &req)
+	if status.Code(err) != codes.Unauthenticated {
+		logins.refund(key)
+	}
+	reply(w, resp, err)
 }
 
 func GetUserProfileHandler(w http.ResponseWriter, r *http.Request) {
-	conn := utils.GetGRPCConnection("localhost:50051")
-	defer conn.Close()
-
-	client := pb.NewUserServiceClient(conn)
-
-	var req pb.GetUserProfileRequest
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	resp, err := client.GetUserProfile(context.Background(), &req)
-
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	json.NewEncoder(w).Encode(resp)
+	resp, err := users.GetUserProfile(r.Context(), &pb.GetUserProfileRequest{Email: callerEmail(r)})
+	reply(w, resp, err)
 }
