@@ -241,7 +241,8 @@ try {
   console.log('ok undo and redo touch only your own typing');
 
   // cursors: B sees where A is, it moves with the text, and it goes when A leaves
-  const marked = () => b.$$eval('.marks .caret', (all) => all.map((mark) => {
+  // One step in the page: $$eval finds the marks first and reads them later, and a repaint in between detaches them.
+  const marked = () => b.evaluate(() => [...document.querySelectorAll('.marks .caret')].map((mark) => {
     let text = '';
     for (const n of mark.parentNode.childNodes) {
       if (n === mark) break;
