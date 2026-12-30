@@ -1,6 +1,6 @@
 // Two people edit one document in real Chrome, against the real services and a local DynamoDB:
 //   AWS_ENDPOINT_URL=http://127.0.0.1:8000 npm run test:browser
-// Uses ports 50051-50053, 50063, 8081, 8082, 18080 and 3100. CHROME points at the browser if it is not found.
+// Uses ports 20051-20053, 20063, 8081, 8082, 18080 and 3100. CHROME points at the browser if it is not found.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -40,13 +40,14 @@ try {
     execFileSync('go', ['build', '-o', path.join(dir, service), '.'], { cwd: path.join(repo, service), stdio: 'inherit' });
   }
   execFileSync('go', ['run', './cmd/createtables'], { cwd: path.join(repo, 'collaboration-service'), stdio: 'inherit' });
-  await start('./user-service', [], 50051);
-  await start('./document-service', [], 50052);
-  const collab = () => start('./collaboration-service', [], 8081, { ALLOWED_ORIGINS: web });
+  // Below 32768, where Linux and macOS never take a port for an outgoing connection.
+  await start('./user-service', [], 20051, { GRPC_ADDR: '127.0.0.1:20051' });
+  await start('./document-service', [], 20052, { GRPC_ADDR: '127.0.0.1:20052' });
+  const collab = () => start('./collaboration-service', [], 8081, { ALLOWED_ORIGINS: web, GRPC_ADDR: '127.0.0.1:20053' });
   // A second node, started late: until then both gateway and browser must manage with the first.
-  const secondNode = () => start('./collaboration-service', [], 8082, { ALLOWED_ORIGINS: web, GRPC_ADDR: '127.0.0.1:50063', WS_ADDR: ':8082' });
+  const secondNode = () => start('./collaboration-service', [], 8082, { ALLOWED_ORIGINS: web, GRPC_ADDR: '127.0.0.1:20063', WS_ADDR: ':8082' });
   let node = await collab();
-  await start('./api-gateway', [], 18080, { HTTP_ADDR: '127.0.0.1:18080', COLLAB_ADDR: '127.0.0.1:50053,127.0.0.1:50063' });
+  await start('./api-gateway', [], 18080, { HTTP_ADDR: '127.0.0.1:18080', USER_ADDR: '127.0.0.1:20051', DOCUMENT_ADDR: '127.0.0.1:20052', COLLAB_ADDR: '127.0.0.1:20053,127.0.0.1:20063' });
   await start(path.join(repo, 'web/node_modules/.bin/next'), ['dev', '-p', '3100'], 3100, { GATEWAY_URL: 'http://127.0.0.1:18080', NEXT_PUBLIC_WS_URL: 'ws://localhost:8081,ws://localhost:8082' }, path.join(repo, 'web'));
 
   browser = await puppeteer.launch({ executablePath: chrome, headless: 'new' });

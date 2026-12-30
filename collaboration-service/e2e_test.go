@@ -42,8 +42,8 @@ const (
 	gwA, gwB = "http://127.0.0.1:18081", "http://127.0.0.1:18082"
 	gwC      = "http://127.0.0.1:18083" // knows both collaboration nodes
 	wsA, wsB = "127.0.0.1:18181", "127.0.0.1:18182"
-	nodeA    = "127.0.0.1:50153"
-	nodeB    = "127.0.0.1:50163"
+	nodeA    = "127.0.0.1:20153"
+	nodeB    = "127.0.0.1:20163"
 	leaseTTL = 3 * time.Second
 )
 
@@ -309,14 +309,14 @@ func TestEndToEnd(t *testing.T) {
 		return svc(name, "collaboration-service", []string{grpc, ws},
 			"GRPC_ADDR="+grpc, "WS_ADDR="+ws, "LEASE_TTL="+leaseTTL.String(), "ALLOWED_ORIGINS=http://app.test")
 	}
-	svc("users", "user-service", []string{"127.0.0.1:50151"}, "GRPC_ADDR=127.0.0.1:50151", secret)
-	svc("documents", "document-service", []string{"127.0.0.1:50152"}, "GRPC_ADDR=127.0.0.1:50152")
+	svc("users", "user-service", []string{"127.0.0.1:20151"}, "GRPC_ADDR=127.0.0.1:20151", secret)
+	svc("documents", "document-service", []string{"127.0.0.1:20152"}, "GRPC_ADDR=127.0.0.1:20152")
 	a := collab("node-a", nodeA, wsA)
 	b := collab("node-b", nodeB, wsB)
 	for gw, node := range map[string]string{gwA: nodeA, gwB: nodeB, gwC: nodeA + "," + nodeB} {
 		addr := strings.TrimPrefix(gw, "http://")
 		svc("gateway-"+addr, "api-gateway", []string{addr}, "HTTP_ADDR="+addr, secret, "REQUEST_TIMEOUT=2s",
-			"USER_ADDR=127.0.0.1:50151", "DOCUMENT_ADDR=127.0.0.1:50152", "COLLAB_ADDR="+node)
+			"USER_ADDR=127.0.0.1:20151", "DOCUMENT_ADDR=127.0.0.1:20152", "COLLAB_ADDR="+node)
 	}
 
 	lease := func(t *testing.T, doc string) (l store.Lease) {
@@ -376,7 +376,7 @@ func TestEndToEnd(t *testing.T) {
 	})
 
 	t.Run("internal calls need a certificate", func(t *testing.T) {
-		conn, err := grpc.NewClient("127.0.0.1:50152", grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient("127.0.0.1:20152", grpc.WithTransportCredentials(insecure.NewCredentials()))
 		if err != nil {
 			t.Fatal(err)
 		}
